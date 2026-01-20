@@ -73,9 +73,7 @@ def load_all_data(base_path):
                 st.error(f"⚠️ '{col}' 컬럼이 없습니다. 실제 컬럼: {df_master.columns.tolist()}")
             else:
                 valid_courses = df_master[col].dropna().astype(str).unique().tolist()
-                # [수정됨] 성공 메시지 출력 부분 삭제
-                # st.success(f"✅ valid_courses 로드 성공: {len(valid_courses)}개")
-
+                
         except Exception as e:
             st.exception(e)
     else:
@@ -136,19 +134,19 @@ valid_courses, rag_data, curriculum_text = load_all_data(BASE_DIR)
 # 3. 메인 UI
 # ==========================================
 
-# [수정됨] 헤더 레이아웃: 제목 변경 및 학교 이름 우측 상단 배치
+# 헤더 레이아웃
 col_header_L, col_header_R = st.columns([8, 2])
 
 with col_header_L:
     st.title("한국공학대학교 기업 맞춤형 교육 커리큘럼 추천 시스템")
 
 with col_header_R:
-    # 학교 로고 대신 텍스트를 깔끔하게 배치 (CSS 사용)
+    # [수정 1] 영문명 변경 (Tech University of Korea)
     st.markdown(
         """
         <div style="text-align: right; margin-top: 20px;">
             <h3 style="color: #003764; margin-bottom: 0;">한국공학대학교</h3>
-            <p style="color: gray; font-size: 0.8em;">Korea Polytechnic University</p>
+            <p style="color: gray; font-size: 0.8em;">Tech University of Korea</p>
         </div>
         """,
         unsafe_allow_html=True
@@ -158,8 +156,6 @@ if not valid_courses:
     st.stop()
 
 with st.container():
-    # [수정됨] 파란색 안내 메시지(st.info) 삭제됨
-
     with st.form("diagnosis_form"):
         col1, col2 = st.columns(2)
         with col1:
@@ -167,7 +163,7 @@ with st.container():
             corp_type = st.selectbox("기업 유형", ["법인", "개인사업자", "기타"])
         with col2:
             comp_name = st.text_input("지원 기업명", placeholder="(주)OOO")
-
+            # 수행 일자(date)는 원본 코드에 없어서 제외함
 
         st.markdown("---")
         st.subheader("📝 기업 진단 입력")
@@ -188,37 +184,49 @@ with st.container():
 # 4. AI 분석 (Curriculum & RAG)
 # ==========================================
 if submit:
+    # -----------------------------------------------------
     # 1. RAG Context 구성 (유사 사례 검색)
-    related_cases = []
-    search_keywords = (pain_point + " " + current_issue).split()
-
-    for case in rag_data:
-        score = 0
-        case_text = str(case['pain']) + str(case['issue'])
-        for kw in search_keywords:
-            if len(kw) > 1 and kw in case_text:
-                score += 1
-        if score > 0:
-            related_cases.append((score, case))
-
-    related_cases.sort(key=lambda x: x[0], reverse=True)
-    top_cases = [c[1] for c in related_cases[:3]]
-
+    # -----------------------------------------------------
     rag_context_text = ""
-    for i, case in enumerate(top_cases):
-        rag_context_text += f"""
-        **[유사 사례 {i + 1}]**
-        - **상황:** {case['issue']}
-        - **애로사항:** {case['pain']}
-        - **-> 해결 강의:** {case['course']}
-        - **-> 결과(To-Be):** {case['to_be']}
+    
+    # 입력 정보 부족 시 예외 처리
+    if len(pain_point) < 2 and len(current_issue) < 2:
+        rag_context_text = "⚠️ 입력된 기업 정보가 부족하여 유사 사례를 검색할 수 없습니다."
+    else:
+        related_cases = []
+        search_keywords = (pain_point + " " + current_issue).split()
 
-        ---
-        """
+        for case in rag_data:
+            score = 0
+            case_text = str(case['pain']) + str(case['issue'])
+            for kw in search_keywords:
+                if len(kw) > 1 and kw in case_text:
+                    score += 1
+            if score > 0:
+                related_cases.append((score, case))
 
-    available_courses_str = ", ".join(valid_courses)
+        related_cases.sort(key=lambda x: x[0], reverse=True)
+        top_cases = [c[1] for c in related_cases[:3]]
 
+        if top_cases:
+            for i, case in enumerate(top_cases):
+                # [수정 2] 기업명 익명화 (A사, B사, C사...)
+                company_alias = chr(65 + i)  # 0->A, 1->B, 2->C
+                rag_context_text += f"""
+                **[유사 사례 ({company_alias}사)]**
+                - **상황:** {case['issue']}
+                - **애로사항:** {case['pain']}
+                - **-> 해결 강의:** {case['course']}
+                - **-> 결과(To-Be):** {case['to_be']}
+                
+                ---
+                """
+        else:
+            rag_context_text = "검색된 유사 사례가 없습니다."
+
+    # -----------------------------------------------------
     # 2. 프롬프트 작성
+    # -----------------------------------------------------
     prompt = f"""
     당신은 한국공학대학교 K-하이테크 플랫폼의 교육 컨설턴트입니다.
     기업 정보를 분석하여 가장 적합한 **교육 커리큘럼(3단계 코스)**을 설계하세요.
@@ -234,6 +242,7 @@ if submit:
     {curriculum_text}
 
     [참고 가능한 과거 사례 (RAG)]
+    **주의: 아래 사례들은 참조용이며, 결과물 출력 시 실제 기업명 대신 'A사', 'B사'와 같이 익명으로 지칭하세요.**
     {rag_context_text}
 
     [결과물 작성 양식 (Strict Format)]
@@ -263,6 +272,8 @@ if submit:
     #### 5. 기대 효과 (AS-IS -> To-Be)
     - **AS-IS (현재):** {pain_point} 요약
     - **To-Be (변화):** 교육 이수 후 개선될 모습
+    
+    (마지막에 참고한 유사 사례가 있다면 'A사의 사례를 참조함' 형태로 짧게 언급)
     """
 
     with st.spinner("🧠 최적의 커리큘럼 트랙을 선정하고 로드맵을 설계 중입니다..."):
@@ -275,12 +286,14 @@ if submit:
             st.divider()
             st.markdown(res.text)
 
-            # [수정됨] RAG 유사 사례 출력 (Expander 제거하고 바로 보이게 수정)
+            # RAG 유사 사례 출력
             st.divider()
             st.markdown("### 🔍 AI가 참고한 유사 기업 사례 (RAG Data)")
-            st.info(rag_context_text)
-
-            # [수정됨] '전체 커리큘럼 목록 보기' 기능 삭제됨
+            
+            if "유사 사례" in rag_context_text:
+                st.info(rag_context_text)
+            else:
+                st.warning(rag_context_text)
 
         except Exception as e:
             st.error(f"분석 중 오류 발생: {e}")
